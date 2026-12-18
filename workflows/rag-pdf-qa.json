@@ -1,0 +1,389 @@
+{
+  "name": "RAG over PDFs (Drive -> in-memory vector store -> agent)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": ""
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "id": "2e9f292b-deff-5e69-a93e-c227d87df1f4",
+      "name": "New PDF in Drive",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "Pick the folder to watch and add a Google Drive credential. Swap this node for a Telegram trigger if you prefer to send PDFs to a bot.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "8160f7a8-c2ce-5571-83ef-1319e5b2312d",
+      "name": "Download File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {}
+      },
+      "id": "ec258d48-27dd-5cdf-b20c-7ee9cedc0757",
+      "name": "Extract PDF Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ],
+      "notes": "Needs a PDF with a text layer. A scanned PDF comes out empty and should go through OCR first.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "21602689-e2c5-5785-b510-3983398bb7eb",
+              "name": "text",
+              "value": "=Source: {{ $('New PDF in Drive').item.json.name }}\n\n{{ $json.text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "81f921c7-9a69-5963-82dc-bde780a63e13",
+      "name": "Add Source Line",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        660,
+        0
+      ],
+      "notes": "Puts the file name on top of the text so every chunk carries its own source.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "chunkSize": 1200,
+        "chunkOverlap": 150,
+        "options": {}
+      },
+      "id": "9a79c61f-3fe0-5549-a752-b6da7cc9ae53",
+      "name": "Chunk Text",
+      "type": "@n8n/nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        880,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "dataType": "json",
+        "jsonMode": "specificData",
+        "jsonData": "text",
+        "textSplittingMode": "custom",
+        "options": {}
+      },
+      "id": "b0d0eb8a-ea5e-5108-8650-edd4780778cc",
+      "name": "Load as Documents",
+      "type": "@n8n/nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "text-embedding-3-small",
+        "options": {}
+      },
+      "id": "b7967b3a-2abb-5fb1-aa28-976f6add1105",
+      "name": "Embeddings (ingest)",
+      "type": "@n8n/nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        300
+      ],
+      "notes": "Add an OpenAI credential.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": {
+          "__rl": true,
+          "value": "pdf_qa_store",
+          "mode": "list"
+        },
+        "clearStore": false
+      },
+      "id": "50380d82-0d0d-575a-b8d8-53420829a288",
+      "name": "Store Chunks",
+      "type": "@n8n/nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        1320,
+        0
+      ],
+      "notes": "In-memory: the store is empty after an n8n restart. Swap for PGVector or Qdrant in production.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "options": {}
+      },
+      "id": "fcd46339-19bf-56f5-bbe0-58ef627e0992",
+      "name": "Chat Message",
+      "type": "@n8n/nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput }}",
+        "options": {
+          "systemMessage": "You answer questions about the PDF documents that were added to the knowledge base.\n\nRules:\n1. Call the search_documents tool before answering. If the first results are thin, call it again with different wording.\n2. Answer only from the tool output. Every chunk starts with a \"Source:\" line - name that file in your answer.\n3. If the tool returns nothing useful, say the knowledge base has no answer for this question. Do not guess.\n4. Keep the answer short and plain."
+        }
+      },
+      "id": "08d0c02c-6be5-5b5e-963d-c9d85adbd0bc",
+      "name": "RAG Agent",
+      "type": "@n8n/nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        440,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "9af21eaf-f662-5c89-b9e3-c5feaf7b1ec5",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "search_documents",
+        "toolDescription": "Search the ingested PDF documents. Returns the most relevant chunks; each chunk starts with a Source: line naming its file.",
+        "topK": 4,
+        "memoryKey": {
+          "__rl": true,
+          "value": "pdf_qa_store",
+          "mode": "list"
+        }
+      },
+      "id": "57f1cda3-1328-567f-8a17-519c8057810b",
+      "name": "Search Stored Chunks",
+      "type": "@n8n/nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        220,
+        760
+      ],
+      "notes": "Same memory key as Store Chunks, so the agent reads what the trigger wrote.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "model": "text-embedding-3-small",
+        "options": {}
+      },
+      "id": "3e38454e-5290-545f-b353-448d8538ee96",
+      "name": "Embeddings (query)",
+      "type": "@n8n/nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        0,
+        760
+      ],
+      "notes": "Must use the same embedding model as the ingest side.",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "New PDF in Drive": {
+      "main": [
+        [
+          {
+            "node": "Download File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download File": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Text": {
+      "main": [
+        [
+          {
+            "node": "Add Source Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Source Line": {
+      "main": [
+        [
+          {
+            "node": "Load as Documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunk Text": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Load as Documents",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load as Documents": {
+      "ai_document": [
+        [
+          {
+            "node": "Store Chunks",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings (ingest)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Store Chunks",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat Message": {
+      "main": [
+        [
+          {
+            "node": "RAG Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "RAG Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Stored Chunks": {
+      "ai_tool": [
+        [
+          {
+            "node": "RAG Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings (query)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Search Stored Chunks",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
