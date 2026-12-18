@@ -1,0 +1,249 @@
+{
+  "name": "Agent with tools and memory (webhook -> agent -> Telegram or HTTP)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agent-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "736721df-767b-53a6-876b-4a2287fadaea",
+      "name": "Chat Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "POST {\"message\": \"...\", \"sessionId\": \"...\"} to /webhook/agent-chat.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.message }}",
+        "options": {
+          "systemMessage": "You are a small assistant that answers requests arriving through a webhook.\n\nYou have three tools:\n- Calculator: arithmetic.\n- Wikipedia: look up a topic.\n- HTTP Request: call a public API (the DuckDuckGo instant answer endpoint) when a tool is needed for a fact.\n\nRules:\n1. Use a tool when the request needs a fact or a calculation you cannot do reliably yourself.\n2. Never invent numbers, dates or facts that a tool did not return.\n3. If a tool fails, say which tool failed. Do not fill the gap with a guess.\n4. Answer in the language the request was written in. Keep it short."
+        }
+      },
+      "id": "ab152cf6-4030-57a8-a7bb-d4b0dc066290",
+      "name": "AI Agent",
+      "type": "@n8n/nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "9af21eaf-f662-5c89-b9e3-c5feaf7b1ec5",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        220
+      ],
+      "notes": "Add an OpenAI credential.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Chat Webhook').item.json.body.sessionId || 'default' }}",
+        "contextWindowLength": 10
+      },
+      "id": "274d5e63-350a-5605-919d-992880fe068d",
+      "name": "Simple Memory",
+      "type": "@n8n/nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        260,
+        240
+      ],
+      "notes": "Keyed by sessionId from the request, so follow-up questions see earlier turns.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "description": "Evaluates arithmetic expressions."
+      },
+      "id": "f7ef1b33-5052-50f1-a171-2911ca804ffa",
+      "name": "Calculator",
+      "type": "@n8n/nodes-langchain.toolCalculator",
+      "typeVersion": 1,
+      "position": [
+        440,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Looks a topic up on Wikipedia and returns a short summary."
+      },
+      "id": "14baeb2e-badf-5d79-ac88-5fb85afaddb3",
+      "name": "Wikipedia Search",
+      "type": "@n8n/nodes-langchain.toolWikipedia",
+      "typeVersion": 1,
+      "position": [
+        600,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Calls the DuckDuckGo instant answer API for a short factual summary of a topic.",
+        "method": "GET",
+        "url": "=https://api.duckduckgo.com/?q={{ $fromAI('query', 'What to look up', 'string') }}&format=json&no_html=1",
+        "options": {}
+      },
+      "id": "551f1960-9329-50e7-b624-bb640a1c5bbc",
+      "name": "HTTP Request API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        220
+      ],
+      "notes": "$fromAI() lets the model fill the query at call time. Swap the URL for any API you need.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ answer: $json.output }) }}",
+        "options": {}
+      },
+      "id": "4c8e97f2-1a99-51fb-b39c-3aa65faef4bb",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Chat Webhook').item.json.body.chatId || '' }}",
+        "text": "={{ $json.output }}",
+        "additionalFields": {}
+      },
+      "id": "33a95c07-de72-5e79-b936-f1e964eb4920",
+      "name": "Telegram: send answer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        640,
+        140
+      ],
+      "notes": "Disabled by default. Add a Telegram credential and a chat id, then enable it.",
+      "notesInFlow": true,
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Chat Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram: send answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculator": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wikipedia Search": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request API": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
