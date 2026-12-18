@@ -46,7 +46,7 @@ DEFAULT_CHUNK_SIZE = 900
 DEFAULT_CHUNK_OVERLAP = 120
 DEFAULT_TOP_K = 4
 MAX_CHUNKS = 3000
-MAX_FILE_MB = 10
+MAX_FILE_MB = 25
 
 TOKEN_RE = re.compile(r"[a-z0-9\u0600-\u06ff]+")
 SENTENCE_RE = re.compile(r"(?<=[.!?\u061f])\s+")
@@ -281,8 +281,13 @@ def answer_extractive(question: str, hits: Sequence[Hit]) -> str:
         key=lambda i: sum(1 for term in tokenize(sentences[i]) if term in question_terms),
         reverse=True,
     )
-    picked = [sentences[i] for i in sorted(order[:2])]
-    return " ".join(picked)[:600]
+    picked = [_plain(sentences[i]) for i in sorted(order[:2])]
+    return " ".join(p for p in picked if p)[:600]
+
+
+def _plain(text: str) -> str:
+    """Drop markdown heading, quote and bullet markers so an excerpt reads as prose."""
+    return text.lstrip("#>-* ").strip()
 
 
 def build_context(hits: Sequence[Hit]) -> str:
@@ -399,6 +404,8 @@ files = st.file_uploader(
     accept_multiple_files=True,
     help=f"PDF, MD, TXT, RST · up to {MAX_FILE_MB} MB each",
 )
+
+st.caption(f"PDF, Markdown, or plain text · up to {MAX_FILE_MB} MB per file")
 
 use_sample = st.checkbox("No file handy? Use the built-in sample document", value=not files)
 
