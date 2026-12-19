@@ -7,15 +7,18 @@ A small web front end for the same pipeline as `python/rag_cli.py`:
 Two ways to run it:
 
 * **Dry run (no key)** - lexical TF-IDF retrieval plus an extractive answer.
-  Nothing leaves the server and no model is called, so anyone can try it
-  immediately. This is the default until a key is entered.
-* **Model answer** - the retrieved passages are sent to any OpenAI-compatible
-  chat endpoint (Gemini, Groq, OpenRouter, or your own base URL) and the model
+  No model is called and nothing is sent to a provider. This is the default
+  until a key is entered.
+* **Model answer** - the retrieved passages are sent to the fixed endpoint of
+  the provider the visitor picks (Gemini, Groq or OpenRouter) and the model
   writes the answer using only those passages, citing them as [1], [2], ...
 
-The API key is typed by the visitor, lives only in that browser session, and is
-sent to the provider the visitor picks. It is never written to disk, logged, or
-stored in this app's configuration.
+Where the data goes: this app runs on Streamlit Community Cloud, so an uploaded
+document and a typed API key are processed on the app's server, not in the
+browser. The key is held in server memory for that session only, is never
+written to disk and never logged, and is sent only to the selected provider
+together with the question and the retrieved passages. In dry-run mode nothing
+is sent to a provider, but the document is still processed on the server.
 """
 
 from __future__ import annotations
@@ -91,11 +94,6 @@ PROVIDERS = {
             "openai/gpt-4o-mini",
         ],
         "key_hint": "OpenRouter key from openrouter.ai/keys, starts with sk-or-",
-    },
-    "Other (OpenAI-compatible)": {
-        "base_url": "https://api.openai.com/v1",
-        "models": ["gpt-4o-mini"],
-        "key_hint": "Any OpenAI-compatible endpoint and model name",
     },
 }
 
@@ -371,6 +369,25 @@ st.caption(
     "واجهة عربية كذلك: ارفع ملف PDF أو نص، اكتب سؤالك، وهتلاقي الإجابة مع المصادر [1] [2]."
 )
 
+with st.expander("Privacy · الخصوصية (read this before uploading)"):
+    st.markdown(
+        "**English.** This app runs on Streamlit Community Cloud, so the document you upload and the API "
+        "key you type are processed on the app's server, not in your browser. The key is held in server "
+        "memory for your session only: it is not written to disk, not logged, and not kept after the "
+        "session ends. It is sent only to the provider you select, together with your question and the "
+        "passages retrieved from your file. With no key the app runs in dry-run mode: no model is called "
+        "and nothing is sent to any provider, but your file is still processed on the server. Do not "
+        "upload anything you would not process on someone else's server."
+    )
+    st.markdown(
+        "**بالعربي.** التطبيق شغال على سيرفرات Streamlit Community Cloud، يعني الملف اللي بترفعه والمفتاح "
+        "اللي بتكتبه بيتعالجوا على سيرفر التطبيق، مش في المتصفح بتاعك. المفتاح بيتحفظ في ذاكرة السيرفر للجلسة "
+        "بتاعتك بس: مش بيتكتب على القرص، ومش بيتسجل في اللوجز، ومش بيفضل بعد ما الجلسة تخلص. وبيتبعت للمزوّد "
+        "اللي تختاره هو بس، مع سؤالك والمقاطع اللي اتسحبت من ملفك. لو مفيش مفتاح، التطبيق بيشتغل في وضع "
+        "dry-run: مفيش أي نداء موديل ومفيش أي حاجة بتتبعت لأي مزوّد، بس الملف لسه بيتعالج على السيرفر. "
+        "مترفعش أي حاجة مش مرتاح إنها تتعالج على سيرفر حد تاني."
+    )
+
 with st.sidebar:
     st.header("Model")
     provider_name = st.selectbox("Provider", list(PROVIDERS), index=0)
@@ -381,7 +398,9 @@ with st.sidebar:
         help=provider["key_hint"],
         placeholder="Leave empty to try the dry run",
     )
-    base_url = st.text_input("Base URL (OpenAI-compatible)", value=provider["base_url"])
+    base_url = provider["base_url"]
+    st.text_input("Endpoint (fixed per provider)", value=base_url, disabled=True)
+    st.caption("Your key and the retrieved passages go to this address only.")
     model = st.text_input("Model", value=provider["models"][0])
 
     st.divider()
@@ -391,23 +410,28 @@ with st.sidebar:
 
     st.divider()
     st.caption(
-        "**Your key stays yours.** It is typed here, kept in this browser session, and sent only to the "
-        "provider you pick above. It is never saved by this app, never logged, and never shared. "
-        "Prefer not to use a key? Leave it empty and the dry run answers without any network call."
+        "**Where your data goes.** This app runs on Streamlit Community Cloud, so a document you upload "
+        "and a key you type are processed on the app's server, not in your browser. The key is held in "
+        "server memory for this session only, never written to disk and never logged, and it is sent only "
+        "to the provider you pick above, together with your question and the retrieved passages. In dry-run "
+        "mode no model is called and nothing goes to a provider, but your document is still processed on "
+        "the server. Please do not upload anything you would not process on someone else's server."
     )
 
 dry_run = not api_key.strip()
 
+st.subheader("1. Choose a document")
+st.caption("The built-in sample is selected by default, so you can try the app without uploading anything.")
+
+use_sample = st.checkbox("Use the built-in sample document (no upload)", value=True)
+
 files = st.file_uploader(
-    "Documents",
+    "Or upload your own documents (optional)",
     type=sorted(TEXT_SUFFIXES | PDF_SUFFIXES),
     accept_multiple_files=True,
-    help=f"PDF, MD, TXT, RST · up to {MAX_FILE_MB} MB each",
+    help=f"PDF, MD, TXT, RST · up to {MAX_FILE_MB} MB each. Uploading sends the file to the app's server.",
 )
-
-st.caption(f"PDF, Markdown, or plain text · up to {MAX_FILE_MB} MB per file")
-
-use_sample = st.checkbox("No file handy? Use the built-in sample document", value=not files)
+st.caption(f"PDF, Markdown, or plain text · up to {MAX_FILE_MB} MB per file · your own files replace the sample")
 
 documents: list[tuple[str, bytes]] = []
 for upload in files or []:
@@ -432,8 +456,9 @@ if documents:
         + ("Dry run: lexical retrieval, no key, no network." if dry_run else f"Answers from **{model}**.")
     )
 else:
-    st.info("Upload a document, or tick the sample above, to start.")
+    st.info("Tick the sample document above, or upload a file, to start.")
 
+st.subheader("2. Ask a question")
 question = st.text_input("Your question", placeholder="How does retrieval work?")
 
 ask = st.button("Ask", type="primary", disabled=not (documents and question.strip()))
@@ -472,6 +497,7 @@ if ask:
 
 st.divider()
 st.caption(
-    "Open source, MIT licensed. Documents are processed in memory for this session only. "
-    "Scanned PDFs need OCR before this can read them, and Arabic PDFs may extract imperfectly depending on the file."
+    "Open source, MIT licensed. Documents are processed in memory on the app's server for this session only; "
+    "this app writes nothing to disk. Scanned PDFs need OCR before this can read them, and Arabic PDFs may "
+    "extract imperfectly depending on the file."
 )
