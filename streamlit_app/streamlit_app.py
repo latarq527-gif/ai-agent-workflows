@@ -429,9 +429,9 @@ files = st.file_uploader(
     "Or upload your own documents (optional)",
     type=sorted(TEXT_SUFFIXES | PDF_SUFFIXES),
     accept_multiple_files=True,
-    help=f"PDF, MD, TXT, RST · up to {MAX_FILE_MB} MB each. Uploading sends the file to the app's server.",
+    help="PDF, MD, TXT or RST. Uploading sends the file to the app's server.",
 )
-st.caption(f"PDF, Markdown, or plain text · up to {MAX_FILE_MB} MB per file · your own files replace the sample")
+st.caption("PDF, Markdown, or plain text · your own files replace the sample")
 
 documents: list[tuple[str, bytes]] = []
 for upload in files or []:
