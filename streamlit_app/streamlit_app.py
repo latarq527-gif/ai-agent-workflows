@@ -205,9 +205,8 @@ def read_document(name: str, data: bytes) -> list[tuple[int | None, str]]:
     return [(None, data.decode("utf-8", errors="replace"))]
 
 
-@st.cache_data(show_spinner=False, max_entries=16)
 def build_chunks(files: tuple[tuple[str, bytes], ...], chunk_size: int, chunk_overlap: int) -> list[Chunk]:
-    """Parse and chunk uploaded files. Cached on file bytes so a rerun is instant."""
+    """Parse and chunk uploaded files. Never cached across sessions: see cached_chunks."""
     chunks: list[Chunk] = []
     for name, data in files:
         for page, text in read_document(name, data):
@@ -372,18 +371,20 @@ st.caption(
 with st.expander("Privacy · الخصوصية (read this before uploading)"):
     st.markdown(
         "**English.** This app runs on Streamlit Community Cloud, so the document you upload and the API "
-        "key you type are processed on the app's server, not in your browser. The key is held in server "
-        "memory for your session only: it is not written to disk, not logged, and not kept after the "
-        "session ends. It is sent only to the provider you select, together with your question and the "
-        "passages retrieved from your file. With no key the app runs in dry-run mode: no model is called "
-        "and nothing is sent to any provider, but your file is still processed on the server. Do not "
-        "upload anything you would not process on someone else's server."
+        "key you type are processed on the app's server, not in your browser. Your document, the passages "
+        "extracted from it and the key all stay in server memory for your session only: nothing is written "
+        "to disk, nothing is logged, and nothing is kept in a shared cache that outlives the session. The "
+        "key is sent only to the provider you select, together with your question and the retrieved "
+        "passages. With no key the app runs in dry-run mode: no model is called and nothing is sent to any "
+        "provider, but your file is still processed on the server. Do not upload anything you would not "
+        "process on someone else's server."
     )
     st.markdown(
         "**بالعربي.** التطبيق شغال على سيرفرات Streamlit Community Cloud، يعني الملف اللي بترفعه والمفتاح "
-        "اللي بتكتبه بيتعالجوا على سيرفر التطبيق، مش في المتصفح بتاعك. المفتاح بيتحفظ في ذاكرة السيرفر للجلسة "
-        "بتاعتك بس: مش بيتكتب على القرص، ومش بيتسجل في اللوجز، ومش بيفضل بعد ما الجلسة تخلص. وبيتبعت للمزوّد "
-        "اللي تختاره هو بس، مع سؤالك والمقاطع اللي اتسحبت من ملفك. لو مفيش مفتاح، التطبيق بيشتغل في وضع "
+        "اللي بتكتبه بيتعالجوا على سيرفر التطبيق، مش في المتصفح بتاعك. الملف بتاعك والمقاطع اللي بتتسحب منه "
+        "والمفتاح كلهم بيتحفظوا في ذاكرة السيرفر للجلسة بتاعتك بس: مفيش أي حاجة بتتكتب على القرص، ومفيش أي "
+        "حاجة بتتسجل في اللوجز، ومفيش أي حاجة بتتحفظ في كاش مشترك بيفضل بعد ما الجلسة تخلص. والمفتاح بيتبعت "
+        "للمزوّد اللي تختاره هو بس، مع سؤالك والمقاطع اللي اتسحبت. لو مفيش مفتاح، التطبيق بيشتغل في وضع "
         "dry-run: مفيش أي نداء موديل ومفيش أي حاجة بتتبعت لأي مزوّد، بس الملف لسه بيتعالج على السيرفر. "
         "مترفعش أي حاجة مش مرتاح إنها تتعالج على سيرفر حد تاني."
     )
@@ -411,8 +412,9 @@ with st.sidebar:
     st.divider()
     st.caption(
         "**Where your data goes.** This app runs on Streamlit Community Cloud, so a document you upload "
-        "and a key you type are processed on the app's server, not in your browser. The key is held in "
-        "server memory for this session only, never written to disk and never logged, and it is sent only "
+        "and a key you type are processed on the app's server, not in your browser. The document, the "
+        "passages extracted from it and the key stay in server memory for this session only: never written "
+        "to disk, never logged, and never kept in a cache that outlives the session. The key is sent only "
         "to the provider you pick above, together with your question and the retrieved passages. In dry-run "
         "mode no model is called and nothing goes to a provider, but your document is still processed on "
         "the server. Please do not upload anything you would not process on someone else's server."
@@ -444,8 +446,30 @@ for upload in files or []:
 if not documents and use_sample:
     documents.append(("sample-rag-notes.md", SAMPLE_DOC.encode("utf-8")))
 
+def cached_chunks(documents: list[tuple[str, bytes]], chunk_size: int) -> list[Chunk]:
+    """Reuse the chunk list across reruns of THIS session only.
+
+    The result lives in st.session_state, which Streamlit destroys when the
+    browser session ends. It is never written to st.cache_data or any other
+    process-wide store, so one visitor's document text cannot survive into
+    another visitor's session or outlive its own.
+    """
+    digest = hashlib.sha256()
+    for name, data in documents:
+        digest.update(name.encode("utf-8", "replace"))
+        digest.update(hashlib.sha256(data).digest())
+    digest.update(f"|{chunk_size}|{DEFAULT_CHUNK_OVERLAP}".encode())
+    key = digest.hexdigest()
+
+    store = st.session_state.get("chunk_store")
+    if not isinstance(store, dict) or store.get("key") != key:
+        store = {"key": key, "chunks": build_chunks(tuple(documents), chunk_size, DEFAULT_CHUNK_OVERLAP)}
+        st.session_state["chunk_store"] = store
+    return store["chunks"]
+
+
 if documents:
-    chunks = build_chunks(tuple(documents), chunk_size, DEFAULT_CHUNK_OVERLAP)
+    chunks = cached_chunks(documents, chunk_size)
 else:
     chunks = []
 
@@ -498,6 +522,6 @@ if ask:
 st.divider()
 st.caption(
     "Open source, MIT licensed. Documents are processed in memory on the app's server for this session only; "
-    "this app writes nothing to disk. Scanned PDFs need OCR before this can read them, and Arabic PDFs may "
-    "extract imperfectly depending on the file."
+    "this app writes nothing to disk and keeps no document cache across sessions. Scanned PDFs need OCR before "
+    "this can read them, and Arabic PDFs may extract imperfectly depending on the file."
 )
