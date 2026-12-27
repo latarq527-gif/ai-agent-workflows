@@ -1,0 +1,57 @@
+name: keep-warm
+
+# Streamlit Community Cloud puts an app to sleep after ~12 hours without traffic.
+# The demo is linked from the CV, so a recruiter opening it must not land on the
+# sleep screen. This job pings it every 6 hours, which keeps it inside the window.
+#
+# It also fails loudly if the app answers with the sleep page, so a broken wake
+# shows up as a red run instead of silently passing.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-warm
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: ping the Streamlit app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake and verify
+        env:
+          APP_URL: https://ask-docs-alaa.streamlit.app/
+        run: |
+          set -uo pipefail
+
+          ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36'
+          jar="$(mktemp)"
+          body="$(mktemp)"
+
+          for attempt in 1 2 3 4 5 6; do
+            code="$(curl -sL --max-time 120 -c "$jar" -b "$jar" -A "$ua" \
+                      -o "$body" -w '%{http_code}' "$APP_URL" || echo 000)"
+            size="$(wc -c < "$body" | tr -d ' ')"
+            echo "attempt ${attempt}: HTTP ${code}, ${size} bytes"
+
+            if grep -qiE 'gone to sleep|get this app back up|Zzzz' "$body"; then
+              echo "app is showing the sleep screen; retrying after a pause"
+            elif [ "$code" = "200" ] && grep -q 'streamlit' "$body"; then
+              echo "app is awake and serving the Streamlit shell"
+              exit 0
+            else
+              echo "unexpected response; retrying"
+            fi
+
+            sleep 25
+          done
+
+          echo "::error::the app did not come back up within 6 attempts"
+          exit 1
