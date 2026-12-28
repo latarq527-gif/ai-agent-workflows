@@ -8,7 +8,7 @@ name: keep-warm
 # HTTP 200 while the app is asleep, so a curl check goes green and the app still
 # sleeps. This job drives a real headless browser instead: it loads the page,
 # clicks "get this app back up" when the sleep screen shows, and only succeeds
-# once the app's own UI has rendered. Failures are red, so a dead demo shows up.
+# once the app's own UI has rendered inside its frame. Failures are red.
 
 on:
   schedule:
@@ -44,6 +44,20 @@ jobs:
           const SLEEP = /gone to sleep|get this app back up/i;
           const UI = '[data-testid="stAppViewContainer"], [data-testid="stApp"]';
 
+          // The Streamlit app renders inside an iframe (~/+/), so readiness has to
+          // be checked in every frame, not just the top document.
+          async function appReady(page, ms) {
+            const deadline = Date.now() + ms;
+            while (Date.now() < deadline) {
+              for (const fr of page.frames()) {
+                const n = await fr.locator(UI).count().catch(() => 0);
+                if (n > 0) return true;
+              }
+              await page.waitForTimeout(2000);
+            }
+            return false;
+          }
+
           async function attempt(browser, n) {
             const ctx = await browser.newContext({
               userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
@@ -60,16 +74,17 @@ jobs:
                 if (await btn.count()) await btn.click({ timeout: 15000 }).catch(() => {});
                 await page.waitForTimeout(45000);
               }
-              try {
-                await page.waitForSelector(UI, { timeout: 120000 });
+              if (await appReady(page, 120000)) {
                 console.log('attempt ' + n + ': app UI rendered, demo is awake');
                 return true;
-              } catch (e) {
-                const t = ((await page.textContent('body')) || '').replace(/\s+/g, ' ');
-                console.log('attempt ' + n + ': no app UI. page text: ' + t.slice(0, 300));
-                await page.screenshot({ path: 'failure-' + n + '.png', fullPage: true }).catch(() => {});
-                return false;
               }
+              console.log('attempt ' + n + ': app UI did not render');
+              for (const fr of page.frames()) {
+                const t = ((await fr.textContent('body').catch(() => '')) || '').replace(/\s+/g, ' ');
+                console.log('frame ' + fr.url().slice(0, 90) + ' :: ' + t.slice(0, 200));
+              }
+              await page.screenshot({ path: 'failure-' + n + '.png', fullPage: false }).catch(() => {});
+              return false;
             } catch (e) {
               console.log('attempt ' + n + ': error: ' + e.message);
               return false;
