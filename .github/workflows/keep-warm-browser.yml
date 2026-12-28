@@ -9,10 +9,14 @@ name: keep-warm
 # sleeps. This job drives a real headless browser instead: it loads the page,
 # clicks "get this app back up" when the sleep screen shows, and only succeeds
 # once the app's own UI has rendered inside its frame. Failures are red.
+#
+# Hourly, not every few hours: GitHub delays scheduled runs on quiet repos by
+# 1-4 hours (seen on this repo), and Streamlit sleeps at 12 hours, so a tighter
+# cadence keeps a real margin even when a run is late or dropped.
 
 on:
   schedule:
-    - cron: "23 */3 * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:
